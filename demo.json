@@ -1,0 +1,18 @@
+{
+  "title": "离线工作台演示（虚构数据）",
+  "chapters": [
+    {
+      "title": "第一章 示例研究",
+      "versions": [
+        {
+          "label": "初稿",
+          "path": "fixtures/synthetic-paper/01_主稿/manuscript_v2_zh.md"
+        },
+        {
+          "label": "修订稿",
+          "path": "fixtures/synthetic-paper/01_主稿/manuscript_v3_zh.md"
+        }
+      ]
+    }
+  ]
+}

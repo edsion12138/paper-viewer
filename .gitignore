@@ -1,0 +1,24 @@
+# Local preview outputs from private real papers (never commit)
+local-preview/
+*.preview.html
+review_comments_*.json
+review_inbox_*.json
+paper_viewer*.html
+*.spv.html
+scientific-project-viewer_skill_v*.zip
+
+# Python & OS clutter
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+Thumbs.db
+
+/active_workspace.txt
+/outputs/
+/paper-viewer_skill_v*.zip
+/synthetic*.html
+/demo-workspace/
+**/Paper Viewer.html
+**/工作台配置.json
+/demo.html

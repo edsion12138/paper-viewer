@@ -1,0 +1,146 @@
+<style>
+#spve-inline-bar{position:fixed;right:18px;bottom:18px;z-index:2147483601;max-width:min(425px,86vw);border:1px solid #bccddd;border-radius:.5rem;background:#fff;color:#18334c;padding:.55rem .75rem;box-shadow:0 2px 12px #0002;font:14px system-ui}
+#spve-inline-bar button{margin:.15rem .4rem .15rem 0}
+#spve-inline-message{display:block;margin-top:.25rem}
+[data-spve-editable]{cursor:text}
+[data-spve-editable]:focus{outline:1px solid #6291c7;outline-offset:3px}
+</style>
+<script>
+(() => {
+"use strict";
+const meta = JSON.parse(document.getElementById("spve-data").textContent);
+if (!meta.live || !meta.rel || typeof window.showOpenFilePicker !== "function") return;
+const stream=document.getElementById("paper-stream");
+if(!stream)return;
+const ui=document.createElement("aside");ui.id="spve-inline-bar";
+ui.innerHTML='<button type="button" id="spve-connect">&#36830;&#25509; Markdown &#21407;&#31295;</button><button type="button" id="spve-recover" hidden>&#19979;&#36733;&#24674;&#22797;&#21103;&#26412;</button><span id="spve-inline-message" role="status"></span>';
+document.body.append(ui);
+const connect=document.getElementById("spve-connect"), recover=document.getElementById("spve-recover"),
+ msg=document.getElementById("spve-inline-message"), legacy=document.getElementById("spve-open");
+let expected=Uint8Array.from(atob(meta.original),s=>s.charCodeAt(0));
+const text=new TextDecoder("utf-8",{fatal:true}).decode(expected);
+const CR=String.fromCharCode(13), LF=String.fromCharCode(10);
+let saved=text.split(CR+LF).join(LF), lines=saved.split(LF);
+const crlf=text.includes(CR+LF), bom=expected[0]===239&&expected[1]===187&&expected[2]===191;
+if(saved.includes(CR)||(crlf&&text.split(CR+LF).join("").includes(LF))){ui.remove();return;}
+legacy.hidden=true;
+function status(s){msg.textContent=s;}
+status("\u8fde\u63a5\u4e00\u6b21\u540e\uff0c\u53ef\u76f4\u63a5\u5728\u6b63\u6587\u6539\u53ef\u7f16\u8f91\u6bb5\u843d\u3002");
+let handle=null, timer=0, writing=false, failed=false, composing=false, connected=false;
+const mapped=new WeakMap();
+function source(){return lines.join("\n");}
+function dirty(){return source()!==saved;}
+function eq(a,b){return a.length===b.length&&a.every((x,i)=>x===b[i]);}
+function encode(t){return new TextEncoder().encode((bom?String.fromCharCode(65279):"")+(crlf?t.split(LF).join(CR+LF):t));}
+function plain(s){
+  return !!s && s===s.trim() && !/[\n\t\u00a0<>{}[\]|*_\x60\\~$&]/u.test(s)
+    && !/^(?:[-+#>:!]|={2,}|\d{1,9}[.)](?:\s|$)|(?:https?:|www\.))/iu.test(s);
+}
+function buildIndex(){
+  const map=new Map(), counts=new Map();
+  for(const line of lines)counts.set(line,(counts.get(line)||0)+1);
+  let fence="", math=false, head=lines[0]==="---";
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i];
+    if(head){ if(i>0&&/^(?:---|\.\.\.)\s*$/.test(line))head=false; continue; }
+    const f=line.match(/^\s*(\x60{3,}|~{3,})/);
+    if(f){ const ch=f[1][0]; if(!fence)fence=ch;else if(fence===ch)fence=""; continue; }
+    if(fence)continue;
+    if(/^\s*\$\$\s*$/.test(line)){math=!math;continue;}
+    if(math || !plain(line) || counts.get(line)!==1)continue;
+    if((i===0||!lines[i-1].trim())&&(i===lines.length-1||!lines[i+1].trim()))map.set(line,i);
+  }
+  return map;
+}
+function editableCanvas(){return stream.dataset.spveCurrent===meta.rel;}
+const selector=".para-wrap[data-target-idx] > p.para-body";
+function mount(){
+  if(!connected||!editableCanvas())return;
+  const editable=buildIndex();
+  for(const node of stream.querySelectorAll(selector)){
+    if(node.childElementCount || mapped.has(node))continue;
+    const n=editable.get(node.textContent);
+    if(n===undefined)continue;
+    mapped.set(node,{n,last:lines[n]});node.dataset.spveEditable="1";
+    node.setAttribute("contenteditable","plaintext-only");
+    node.setAttribute("spellcheck","false");
+    node.title="\u53ef\u76f4\u63a5\u4fee\u6539\uff0c\u505c\u7b14\u81ea\u52a8\u4fdd\u5b58";
+  }
+}
+let remount=0;
+new MutationObserver(()=>{clearTimeout(remount);remount=setTimeout(mount,50);})
+.observe(stream,{childList:true,subtree:true,attributes:true,attributeFilter:["data-spve-current"]});
+window.SPV_INLINE={
+  holdRefresh:()=>connected&&(dirty()||writing||composing||!!document.activeElement?.dataset.spveEditable)
+};
+function schedule(){clearTimeout(timer);timer=setTimeout(flush,900);}
+function markFailure(note){
+  failed=true;
+  recover.hidden=false;
+  status(note);
+}
+async function flush(){
+  if(!handle||writing||failed||composing||!dirty())return;
+  writing=true;
+  const draft=source(), bytes=encode(draft);
+  let writer;
+  try{
+    const file=await handle.getFile();
+    if(file.size!==expected.length||!eq(new Uint8Array(await file.arrayBuffer()),expected)){
+      return markFailure("\u539f\u7a3f\u5df2\u5728\u522b\u5904\u66f4\u6539\uff0c\u672a\u8986\u76d6\u3002\u53ef\u5148\u4e0b\u8f7d\u6062\u590d\u526f\u672c\u3002");
+    }
+    writer=await handle.createWritable();
+    await writer.write(bytes);
+    await writer.close();
+    writer=null;expected=bytes;saved=draft;
+    status(dirty()?"\u7b49\u5f85\u4fdd\u5b58\u2026":"\u5c0f\u6539\u52a8\u5df2\u4fdd\u5b58\u3002\u590d\u6742\u610f\u89c1\u4ecd\u53ef\u6279\u6ce8\u3002");
+  }catch(err){
+    if(writer){try{await writer.abort();}catch{}}
+    markFailure("\u6ca1\u80fd\u505a\u5230\u81ea\u52a8\u4fdd\u5b58\uff0c\u53ef\u4e0b\u8f7d\u6062\u590d\u526f\u672c\u3002");
+  }finally{writing=false;if(!failed&&dirty())schedule();}
+}
+function capture(node){
+  const row=mapped.get(node); if(!row||!editableCanvas())return;
+  const change=node.textContent;
+  if(change===row.last)return;
+  if(!plain(change)||node.childElementCount){
+    node.textContent=row.last;
+    status("\u53ea\u76f4\u6539\u5355\u6bb5\u7eaf\u6587\u5b57\u3002\u8868\u683c\u3001\u5f15\u7528\u6216\u6362\u884c\u8bf7\u8d70\u6279\u6ce8\u3002");return;
+  }
+  if(lines[row.n]!==row.last){markFailure("\u6bb5\u843d\u4f4d\u7f6e\u5df2\u53d8\uff0c\u5148\u4fdd\u7559\u73b0\u6709\u6539\u52a8\u5e76\u5237\u65b0\u3002");return;}
+  lines[row.n]=change;row.last=change;
+  if(!failed){status("\u7b49\u5f85\u81ea\u52a8\u4fdd\u5b58\u2026");schedule();}
+}
+function origin(e){return e.target.closest?.("[data-spve-editable]");}
+stream.addEventListener("beforeinput",e=>{
+  if(origin(e)&&/^(insertParagraph|insertLineBreak|insertFromDrop|insertOrderedList|insertUnorderedList|format)/.test(e.inputType))e.preventDefault();
+});
+stream.addEventListener("compositionstart",e=>{if(origin(e)){composing=true;clearTimeout(timer);}});
+stream.addEventListener("compositionend",e=>{if(origin(e)){composing=false;capture(origin(e));if(dirty())schedule();}});
+stream.addEventListener("input",e=>{if(origin(e)&&!composing&&!e.isComposing)capture(origin(e));});
+stream.addEventListener("focusout",e=>{if(origin(e)&&dirty())schedule();});
+window.addEventListener("beforeunload",e=>{if(dirty()||writing||composing){e.preventDefault();e.returnValue="";}});
+connect.addEventListener("click",async()=>{
+ if(connected)return;
+ try{
+    const [h]=await window.showOpenFilePicker({multiple:false,types:[{description:"Markdown",accept:{"text/markdown":[".md"]}}]});
+    const f=await h.getFile();
+    if(f.name!==meta.name||f.size!==expected.length||!eq(new Uint8Array(await f.arrayBuffer()),expected)){
+      status("\u6240\u9009\u4e0d\u662f\u770b\u677f\u539f\u7a3f\uff0c\u6216\u6587\u4ef6\u5df2\u66f4\u65b9\u3002\u8bf7\u6838\u5bf9\u540e\u91cd\u8bd5\u3002");return;
+    }
+    if(await h.requestPermission({mode:"readwrite"})!=="granted"){
+      status("\u6ca1\u6709\u6388\u6743\u5199\u5165\uff0c\u4ecd\u53ef\u6279\u6ce8\u3002");return;
+    }
+    handle=h;connected=true;connect.hidden=true;mount();
+    status("\u5df2\u8fde\u63a5\uff1a\u6b63\u6587\u53ef\u7f16\u8f91\u6bb5\u843d\u76f4\u63a5\u6539\uff0c\u505c\u7b14\u81ea\u52a8\u4fdd\u5b58\u3002");
+ }catch(e){
+    if(e?.name!=="AbortError"){legacy.hidden=false;status("\u76f4\u6539\u672a\u542f\u7528\uff0c\u4ecd\u53ef\u5bfc\u51fa\u4fee\u6539\u526f\u672c\u3002");}
+ }
+});
+recover.addEventListener("click",()=>{
+ const url=URL.createObjectURL(new Blob([encode(source())],{type:"text/markdown"}));
+ const a=document.createElement("a");a.href=url;a.download=meta.name.replace(/\.md$/i,"")+"-recovery.md";
+ document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),3000);
+});
+})();
+</script>

@@ -1,0 +1,5 @@
+sample_id,time_min,raw_intensity,temp_flag
+SynCore-A1,0,104.2,scratch_test
+SynCore-A1,30,112.8,scratch_test
+SynCore-B2,0,98.6,scratch_test
+SynCore-B2,30,109.4,scratch_test

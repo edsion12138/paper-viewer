@@ -1,0 +1,118 @@
+<style>
+#spve-open{position:fixed;right:18px;bottom:18px;z-index:2147483600;background:#164c88;color:white;padding:.7rem 1rem;border:0;border-radius:.5rem;cursor:pointer;font:600 15px system-ui}
+#spve-dialog{width:min(860px,92vw);max-height:92vh;padding:1.1rem;border:1px solid #7a889a;border-radius:.65rem;background:white;color:#162234;font:15px system-ui}
+#spve-dialog::backdrop{background:#09182799}
+#spve-dialog textarea{display:block;width:100%;height:53vh;margin:.75rem 0;box-sizing:border-box;resize:vertical;background:#f9fbff;color:#132135;padding:.65rem;font:14px/1.5 ui-monospace,Consolas,monospace}
+#spve-dialog button{margin:.25rem;padding:.45rem;cursor:pointer}
+#spve-status{min-height:2.5em;color:#344b69}
+</style>
+<button id="spve-open" type="button">编辑当前 Markdown</button>
+<dialog id="spve-dialog" aria-labelledby="spve-title">
+  <h2 id="spve-title">编辑当前 Markdown</h2>
+  <p>只编辑当前稿的 Markdown 源文；历史稿和批注不受影响。</p>
+  <label for="spve-text">Markdown 正文</label>
+  <textarea id="spve-text" spellcheck="false"></textarea>
+  <button type="button" id="spve-copy">下载修改稿副本</button>
+  <button type="button" id="spve-save">选原文件并保存</button>
+  <button type="button" id="spve-close">返回审阅</button>
+  <p id="spve-status" role="status"></p>
+</dialog>
+<script>
+(() => {
+  "use strict";
+  const el = id => document.getElementById("spve-" + id);
+  const meta = JSON.parse(el("data").textContent);
+  const decode = bytes => new TextDecoder("utf-8", {fatal:true}).decode(bytes);
+  const normalize = text => text.replace(/\r\n?/g,"\n");
+  let expected = Uint8Array.from(atob(meta.original), c=>c.charCodeAt(0));
+  let original = decode(expected);
+  let stored = normalize(original);
+  const bom = expected[0]===239 && expected[1]===187 && expected[2]===191;
+  const hasCrLf = /\r\n/.test(original);
+  const hasLf = /(^|[^\r])\n/.test(original);
+  const hasCr = /\r(?!\n)/.test(original);
+  const mixed = (hasCrLf && hasLf) || hasCr;
+  const editor=el("text"), dialog=el("dialog");
+  let written = false, busy = false, rememberedHandle = null;
+  el("title").textContent += " · " + meta.name;
+  editor.value = stored;
+  function status(s){el("status").textContent=s;}
+  function changed(){return editor.value!==stored;}
+  function data(){
+    const out=hasCrLf && !mixed?editor.value.replace(/\n/g,"\r\n"):editor.value;
+    return new TextEncoder().encode((bom?"\uFEFF":"")+out);
+  }
+  function equal(a,b){return a.length===b.length && a.every((x,i)=>x===b[i]);}
+  function close(){
+    if (!busy) dialog.close();
+  }
+  el("open").addEventListener("click",()=>{
+    const text=window.getSelection()?.toString().trim();
+    dialog.showModal();
+    editor.focus();
+    if(text && editor.value.indexOf(text)>=0 && editor.value.indexOf(text)===editor.value.lastIndexOf(text)){
+      const i=editor.value.indexOf(text); editor.setSelectionRange(i,i+text.length);
+    }
+    if(!el("status").textContent) status(mixed?"原稿含混合换行。请下载副本，避免覆盖。":"可直接改这里的正文；下面可下载副本，或在支持的浏览器中选原文件保存。");
+  });
+  dialog.addEventListener("cancel",e=>{e.preventDefault();close();});
+  el("close").addEventListener("click",close);
+  window.addEventListener("beforeunload",e=>{
+    if(changed() && !written){e.preventDefault();e.returnValue="";}
+  });
+  editor.addEventListener("input",()=>{written=false;});
+  el("copy").addEventListener("click",()=>{
+    if(busy || !changed()){status("没有需要导出的正文改动。");return;}
+    const url=URL.createObjectURL(new Blob([data()],{type:"text/markdown"}));
+    const link=document.createElement("a");
+    const date=new Date().toISOString().slice(0,19).replace(/[:T]/g,"-");
+    link.href=url;link.download=meta.name.replace(/\.md$/i,"")+"-人工修改-"+date+".md";
+    document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),5000);
+    written=true;
+    status("已发起副本下载，请在浏览器下载列表核对。旧看板不自动刷新；先导出需要保留的批注。");
+  });
+  el("save").addEventListener("click",async()=>{
+    if(busy || !changed()){status("没有需要保存的正文改动。");return;}
+    if(mixed || typeof window.showOpenFilePicker!=="function"){
+      status("这份稿件或浏览器不支持安全原位写回，请下载修改稿副本。");return;
+    }
+    if(!window.confirm("将保存到你亲自选中的同名 Markdown 文件。浏览器会先比对原内容，发现变化则拒绝覆盖。继续？")) return;
+    busy=true;editor.readOnly=true;
+    let writer;
+    try{
+      let handle=meta.live ? rememberedHandle : null;
+      if(!handle) {
+        [handle]=await window.showOpenFilePicker({multiple:false,types:[{description:"Markdown",accept:{"text/markdown":[".md"]}}]});
+      }
+      const selected=await handle.getFile();
+      if(selected.name!==meta.name || selected.size!==expected.length || !equal(new Uint8Array(await selected.arrayBuffer()),expected)){
+        rememberedHandle=null;
+        status("所选文件不是本页基线，或它已经被修改。未覆盖；请导出副本或重新生成看板。");return;
+      }
+      if(await handle.requestPermission({mode:"readwrite"})!=="granted"){
+        status("未获得写入权限。可以下载修改稿副本。");return;
+      }
+      const again=await handle.getFile();
+      if(again.size!==expected.length || !equal(new Uint8Array(await again.arrayBuffer()),expected)){
+        status("文件刚发生变化。未覆盖；请重新打开看板。");return;
+      }
+      const bytes=data();
+      writer=await handle.createWritable();
+      await writer.write(bytes);
+      await writer.close();
+      writer=null;
+      expected=bytes;stored=editor.value;written=true;
+      if(meta.live) {
+        rememberedHandle=handle;
+        status("\u6587\u7a3f\u5df2\u4fdd\u5b58\u3002\u8fd4\u56de\u5ba1\u9605\u540e\uff0c\u770b\u677f\u4f1a\u81ea\u52a8\u8bfb\u53d6\u66f4\u65b0\uff1b\u6279\u6ce8\u4ecd\u5728\u539f\u6536\u4ef6\u7bb1\u3002");
+        return;
+      }
+      status("Markdown 已保存。旧看板仍是打开时的快照；先导出需要保留的批注，再生成新看板。");
+    }catch(e){
+      if(writer){try{await writer.abort();}catch{}}
+      status(e?.name==="AbortError"?"已取消，没有保存。":"无法直接保存，请下载修改稿副本。");
+    }finally{busy=false;editor.readOnly=false;}
+  });
+})();
+</script>
