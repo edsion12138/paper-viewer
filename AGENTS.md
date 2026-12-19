@@ -1,7 +1,5 @@
 # paper-viewer 开发约定
 
-> 所属系列：阿杜与猫 · Scientific Skills。该系列负责共同定位、交接约定与导航，本仓库独立开发和运行。
->
 > `README.md` 面向使用者，`SKILL.md` 说明 Agent 触发条件与调用方式，`LEDGER_SPEC.md` 定义可选的改稿记录接口。本文件约束开发 Agent。
 
 ## 产品边界
