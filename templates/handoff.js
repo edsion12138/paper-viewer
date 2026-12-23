@@ -60,24 +60,36 @@ pvLink = await (async () => {
   });
   choose.hidden=true;message.textContent='正在核对已发布的版本…';
   const folders=[],indices=[];
+  const args=new URLSearchParams(location.hash.slice(1)), requested=Number(args.get('chapter'));
+  const ci=pvBook.chapters[requested]?requested:0;
   for(const [i,ch] of cfg.chapters.entries()){
     const folder=await directory(home,ch.folder), index=await json(folder,'版本.json');
     const versions=pvBook.chapters[i].versions;
     folders.push(folder);indices.push(index);
+    const last=index.versions.length-1, target=Number(args.get('version'));
+    const selected=args.has('version')&&Number.isInteger(target)&&target>=0&&target<=last?target:last;
+    if(versions.length+2*index.rounds.length!==last+1)throw Error('目录版本与工作台不匹配');
     for(const round of index.rounds){
+      const start=versions.length;
       if(round.parent!==versions.at(-1).data.project_id)throw Error('修订顺序不匹配');
-      const dest=await directory(await directory(folder,'04_AI修订稿'),round.parent);
-      const payload=await (await file(dest,'对照.json')).text();
-      if(await digest(payload)!==round.sha256)throw Error('对照文件校验失败，请核对发布结果');
-      const pair=JSON.parse(payload);
-      if(pair.length!==2||!pair.every((v,j)=>v.data.project_id===index.versions[versions.length+j].id))throw Error('版本编号不匹配');
-      pair[1].priorTask=round.parent;
-      pair[1].manuscriptHash=index.versions[versions.length+1].sha256;
-      versions.push(...pair);
+      const meta=index.versions.slice(start,start+2);
+      async function loadPair(){
+        const dest=await directory(await directory(folder,'04_AI修订稿'),round.parent);
+        const payload=await (await file(dest,'对照.json')).text();
+        if(await digest(payload)!==round.sha256)throw Error('对照文件校验失败，请核对发布结果');
+        const pair=JSON.parse(payload);
+        if(pair.length!==2||!pair.every((v,j)=>v.data.project_id===meta[j].id))throw Error('版本编号不匹配');
+        pair[1].priorTask=round.parent;
+        pair[1].manuscriptHash=meta[1].sha256;
+        versions.splice(start,2,...pair);
+      }
+      let loading;
+      const load=()=>loading??=loadPair().catch(e=>{loading=null;throw e});
+      versions.push(...meta.map(v=>({name:v.path.split('/').pop(),label:v.label,data:{project_id:v.id,figures:[]},load})));
+      if(i===ci&&selected>=start&&selected<start+2)await loadPair();
     }
     if(versions.length!==index.versions.length||versions.at(-1).data.project_id!==index.versions.at(-1).id)throw Error('目录版本与工作台不匹配');
   }
-  const args=new URLSearchParams(location.hash.slice(1)), ci=Number(args.get('chapter'))||0;
   const pendingID=args.get('waiting');
   if(pendingID&&indices[ci]?.rounds.some(r=>r.parent===pendingID)){
     history.replaceState(null,'','#chapter='+ci);
@@ -91,7 +103,8 @@ pvLink = await (async () => {
     if(v==null)delete record[k];else record[k]=v;
     if(!working||pending)return;
     revision++;dirty=true;
-    clearTimeout(timer);timer=setTimeout(()=>flush().catch(error),490);
+    clearTimeout(timer);timer=setTimeout(()=>flush().catch(error),900);
+    deadline??=setTimeout(()=>flush().catch(error),4000);
     status('正在保存…');
   }
   localStorage.getItem=k=>record[k]??null;
@@ -145,8 +158,9 @@ pvLink = await (async () => {
       }catch(e){if(e.name!=='NotFoundError')throw e}
     }
   }
+  let lastText,lastComments,lastRecord,deadline;
   async function flush(){
-    clearTimeout(timer);
+    clearTimeout(timer);clearTimeout(deadline);deadline=null;
     if(writing)await writing;
     if(!ready||!dirty||pending||!working)return;
     if(writing)return flush();
@@ -154,9 +168,16 @@ pvLink = await (async () => {
       while(dirty){
         const r=revision,text=paperEditor?.manuscript(),comments=buildExportJson(true);
         const data=JSON.stringify({id:DATA.project_id,state:record});
-        if(text!==undefined)await write(working,'当前稿.md',text);
-        await write(working,'批注意见.json',comments);
-        await write(working,'审阅记录.json',data);
+        const content=comments.replace(/"exported_at":\s*"[^"]*"/,'');
+        if(text!==undefined&&text!==lastText){
+          await write(working,'当前稿.md',text);lastText=text;
+        }
+        if(content!==lastComments){
+          await write(working,'批注意见.json',comments);lastComments=content;
+        }
+        if(data!==lastRecord){
+          await write(working,'审阅记录.json',data);lastRecord=data;
+        }
         if(r===revision)dirty=false;
       }
       status('已存本机 · '+new Date().toLocaleTimeString('zh-CN',{hour12:false}));
@@ -194,11 +215,12 @@ pvLink = await (async () => {
       location.replace('#chapter='+pvIndex+'&waiting='+id);location.reload();
     }catch(e){document.body.inert=false;submit.disabled=false;swapping=false;error(e)}
   }
-  async function check(){
+  async function check(currentOnly=false){
     if(checkBusy||swapping||document.hidden)return;
     checkBusy=true;
     try{
       for(let i=0;i<folders.length;i++){
+        if(currentOnly&&i!==pvIndex)continue;
         const index=await json(folders[i],'版本.json');
         if(index.versions.at(-1).id===indices[i].versions.at(-1).id)continue;
         if(i===pvIndex&&pending&&!pvHistory){await go('#chapter='+i);return}
@@ -239,7 +261,8 @@ pvLink = await (async () => {
     window.addEventListener('beforeunload',e=>{if(dirty||writing){e.preventDefault();e.returnValue=''}});
     document.addEventListener('visibilitychange',()=>{(document.hidden?flush():check()).catch(error)});
     window.addEventListener('focus',()=>check().catch(error));
-    setInterval(()=>check().catch(error),3500);
+    setInterval(()=>check().catch(error),30000);
+    if(pending&&!pvHistory)setInterval(()=>check(true).catch(error),5000);
   }
   return {open,mount,go,get pending(){return pending}};
 })().catch(e=>{

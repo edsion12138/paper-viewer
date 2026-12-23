@@ -93,6 +93,13 @@ paperEditor=(()=>{
     });
     return '<div class="sci-table-wrap"><table class="sci-table"><thead>'+grid.shift()+'</thead><tbody>'+grid.join('')+'</tbody></table></div>';
   }
+  function projectText(p,r){
+    if(p.kind==='equal'){p.before_html=p.clean_html;p.kind='replace'}
+    p.plain=r.k==='t'?value(r):r.text;
+    p.clean_html=r.k==='t'?renderTable(r):r.k==='r'?esc(r.text).replaceAll(nl,'<br>'):r.bold?'<strong>'+rich(r.text)+'</strong>':rich(r.text);
+    p.diff_html=p.kind==='insert'||r.k==='t'?p.clean_html:'<del>'+p.before_html+'</del> <ins>'+p.clean_html+'</ins>';
+    delete p.measurement_changes;
+  }
   function project(){
     readNotes();
     byId=new Map();cells=new Map();parts=new Map();dirty=[];
@@ -127,16 +134,11 @@ paperEditor=(()=>{
         }
         if(changed(r)){
           s.has_changes=true;
-          if(p.kind==='equal'){p.before_html=p.clean_html;p.kind='replace'}
           if(r.gone){
             if(p.kind==='insert')continue;
+            if(p.kind==='equal')p.before_html=p.clean_html;
             p.kind='delete';p.plain=strip(p.before_html);p.diff_html=p.before_html;p.clean_html='';p.target_idx=null;
-          }else{
-            p.plain=r.k==='t'?value(r):r.text;
-            p.clean_html=r.k==='t'?renderTable(r):r.k==='r'?esc(r.text).replaceAll(nl,'<br>'):r.bold?'<strong>'+rich(r.text)+'</strong>':rich(r.text);
-            p.diff_html=p.kind==='insert'||r.k==='t'?p.clean_html:'<del>'+p.before_html+'</del> <ins>'+p.clean_html+'</ins>';
-            delete p.measurement_changes;
-          }
+          }else projectText(p,r);
         }
         p.pv=r.id;result.push(p);
         if(!r.gone&&r.k==='t')r.rows.forEach((cs,y)=>cs.forEach((c,x)=>cells.set(c.id,{c,r,x,y})));
@@ -325,7 +327,23 @@ paperEditor=(()=>{
     }else targets().forEach(bind);
     lastChange=label;lastTime=now;redo.length=0;
   }
+  let outlineTimer;
+  function updateText(r){
+    const entry=parts.get(r.id);
+    if(entry&&changed(r)){
+      entry.s.has_changes=true;
+      projectText(entry.p,r);
+      if(!dirty.includes(r)){
+        const i=dirty.findIndex(v=>v.a>r.a);
+        dirty.splice(i<0?dirty.length:i,0,r);
+      }
+    }else project();
+    refreshAnchors();persist();
+    clearTimeout(outlineTimer);
+    outlineTimer=setTimeout(renderOutline,300);
+  }
   function update(repaint=false,focus='',at=0,footChange=false){
+    clearTimeout(outlineTimer);
     project();refreshAnchors(footChange);persist();renderOutline();
     if(repaint){
       state.selectedParaKey='';
@@ -694,7 +712,8 @@ paperEditor=(()=>{
     while(x<limit&&x<y&&x<z&&a[x]===t[x])x++;
     while(y>x&&z>x&&a[y-1]===t[z-1]){y--;z--}
     if(b.k==='p')shiftAnchors(b,{x,y,z,t});
-    b.text=t;update();
+    b.text=t;
+    if(cell||b.k==='p')updateText(cell?.r||b);else update();
     el.toggleAttribute('data-edited',changed(cell?.r||b));
   }
   stream.addEventListener('compositionstart',e=>{inputPos=null;if(target(e))composing=true});

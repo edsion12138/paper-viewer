@@ -4204,6 +4204,11 @@
         if (!hasAnyDiff(ms) && !hasAnyDiff(otherMs)) state.onlyChanged = false;
 
         const earlier=pvGroup?.versions[ms.active_baseline_id==='default'?pvVersion-1:Number(ms.active_baseline_id?.split('-')[1])];
+        if(earlier?.load){
+          earlier.load().then(()=>{
+            if(currentMs()?.active_baseline_id===ms.active_baseline_id)renderPaperStream();
+          }).catch(()=>draftNotice('历史图件载入失败，请重新选择基线。'));
+        }
         const pathKey=path=>path.replace(/\\/g,'/').replace(/^\.\//,'').replace(/%20/g,' ');
         function markdownFigure(markup,pics,left){
           const match=markup.trim().match(/^!\[([^\]]*)\]\((.+)\)$/);
